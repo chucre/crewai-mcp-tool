@@ -1,6 +1,24 @@
-# Migration Guide: v0.1.0 → v0.2.0
+# Migration Guide: v0.1.0 → v0.3.1
 
-This guide helps you migrate from the old `McpClientTool` implementation to the new `McpToolsFactory`.
+## ⚠️ IMPORTANT: Backwards Compatibility Restored in v0.3.1
+
+**If you're upgrading from v0.1.0, you have two options:**
+
+### Option 1: Keep Using Old Name (No Changes Required)
+As of v0.3.1, `McpClientTool` works again! Simply upgrade to v0.3.1+:
+```python
+from mcp_client_tool.tool import McpClientTool  # ✅ Works in v0.3.1+
+```
+
+### Option 2: Migrate to New Name (Recommended)
+Update your imports to use the new `McpTool`:
+```python
+from mcp_client_tool import McpTool  # New recommended way
+```
+
+---
+
+This guide helps you migrate from the old `McpClientTool` implementation to the new `McpTool` (or continue using the old name via backwards compatibility).
 
 ## What Changed
 
