@@ -1,44 +1,128 @@
-'''
-Quick test to verify the tool structure is correct for CrewAI
-'''
+"""
+Quick test to verify the McpToolsFactory structure is correct
+"""
 
 import sys
 import inspect
+import os
 
-# Test the tool structure
-try:
-    from src.mcp_client_tool.tool import McpClientTool
+def test_factory_import():
+    """Test that the factory can be imported"""
+    try:
+        from src.mcp_client_tool import McpToolsFactory
+        print('✓ McpToolsFactory imported successfully')
+        return McpToolsFactory
+    except Exception as e:
+        print(f'❌ Failed to import McpToolsFactory: {e}')
+        return None
+
+def test_factory_structure(McpToolsFactory):
+    """Test the factory's structure and methods"""
+    print('\nTesting factory structure...')
     
-    print('✓ Tool imported successfully')
+    # Check methods exist
+    required_methods = ['start', 'stop', 'get_tools', '__enter__', '__exit__']
+    for method in required_methods:
+        if hasattr(McpToolsFactory, method):
+            print(f'✓ Method {method} exists')
+        else:
+            print(f'❌ Method {method} missing')
+            return False
     
-    # Create a tool instance
-    tool = McpClientTool(
-        available_tools=['test_tool'],
-        json_config={'mcpServers': {}}
-    )
+    # Check properties
+    required_props = ['tools', 'is_connected']
+    for prop in required_props:
+        if hasattr(McpToolsFactory, prop):
+            print(f'✓ Property {prop} exists')
+        else:
+            print(f'❌ Property {prop} missing')
+            return False
     
-    print(f'✓ Tool name: {tool.name}')
-    print(f'✓ Tool description: {tool.description}')
+    return True
+
+def test_factory_initialization(McpToolsFactory):
+    """Test factory initialization"""
+    print('\nTesting factory initialization...')
     
-    # Check _run method signature
-    sig = inspect.signature(tool._run)
-    params = list(sig.parameters.keys())
-    print(f'✓ _run method parameters: {params}')
+    # Test with URL parameter
+    try:
+        factory = McpToolsFactory(url="http://test.com/mcp")
+        print(f'✓ Factory initialized with URL: {factory.url}')
+        print(f'✓ Default transport: {factory.transport}')
+    except Exception as e:
+        print(f'❌ Failed to initialize with URL: {e}')
+        return False
     
-    # These are the parameters that will show as inputs in CrewAI UI
-    if 'tool_name' in params:
-        print('✓ tool_name parameter found')
-    if 'tool_args' in params:
-        print('✓ tool_args parameter found')
+    # Test with environment variable
+    os.environ['MCP_SERVER_URL'] = 'http://env-test.com/mcp'
+    try:
+        factory = McpToolsFactory()
+        print(f'✓ Factory initialized from env var: {factory.url}')
+    except Exception as e:
+        print(f'❌ Failed to initialize from env: {e}')
+        return False
+    finally:
+        del os.environ['MCP_SERVER_URL']
     
-    print('\n✅ Tool structure is correct for CrewAI!')
-    print('\nThe tool will show these inputs in the CrewAI UI:')
-    for param_name, param in sig.parameters.items():
-        default = f' (default: {param.default})' if param.default != inspect.Parameter.empty else ''
-        print(f'  - {param_name}: {param.annotation.__name__ if hasattr(param.annotation, "__name__") else param.annotation}{default}')
+    # Test error when no URL provided
+    try:
+        factory = McpToolsFactory()
+        print('❌ Should have raised ValueError when no URL provided')
+        return False
+    except ValueError as e:
+        print(f'✓ Correctly raises ValueError when no URL: {str(e)[:50]}...')
     
-except Exception as e:
-    print(f'❌ Error: {e}')
-    import traceback
-    traceback.print_exc()
-    sys.exit(1)
+    return True
+
+def test_factory_signature(McpToolsFactory):
+    """Test the factory's __init__ signature"""
+    print('\nTesting factory signature...')
+    
+    sig = inspect.signature(McpToolsFactory.__init__)
+    params = list(sig.parameters.keys())[1:]  # Skip 'self'
+    print(f'✓ __init__ parameters: {params}')
+    
+    expected_params = ['url', 'transport', 'headers']
+    for param in expected_params:
+        if param in params:
+            print(f'✓ Parameter {param} found')
+        else:
+            print(f'❌ Parameter {param} missing')
+            return False
+    
+    return True
+
+def main():
+    print('='*60)
+    print('Testing MCP Tools Factory Structure')
+    print('='*60)
+    
+    # Test import
+    McpToolsFactory = test_factory_import()
+    if not McpToolsFactory:
+        sys.exit(1)
+    
+    # Test structure
+    if not test_factory_structure(McpToolsFactory):
+        sys.exit(1)
+    
+    # Test initialization
+    if not test_factory_initialization(McpToolsFactory):
+        sys.exit(1)
+    
+    # Test signature
+    if not test_factory_signature(McpToolsFactory):
+        sys.exit(1)
+    
+    print('\n' + '='*60)
+    print('✅ All tests passed! Factory structure is correct.')
+    print('='*60)
+    
+    print('\nUsage Example:')
+    print('  from mcp_client_tool import McpToolsFactory')
+    print('  ')
+    print('  with McpToolsFactory() as tools:')
+    print('      agent = Agent(tools=tools, ...)')
+
+if __name__ == '__main__':
+    main()

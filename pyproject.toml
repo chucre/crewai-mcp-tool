@@ -1,12 +1,12 @@
 [project]
 name = "mcp_client_tool"
-version = "0.1.0"
-description = "A CrewAI tool that acts as an MCP (Model Context Protocol) client"
+version = "0.2.0"
+description = "A CrewAI tool factory that connects to MCP (Model Context Protocol) servers via HTTP/SSE"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "crewai[tools]>=0.201.1",
-    "mcp>=1.0.0",
+    "crewai-tools[mcp]>=0.12.0",
     "pydantic>=2.0.0"
 ]
 

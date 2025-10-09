@@ -1,50 +1,40 @@
-'''
-Simple example using the McpClientToolSimple class
+"""
+Minimal example of using MCP Tools Factory
 
-This example shows how to use the simplified version of the MCP Client Tool
-which accepts string-based configuration.
-'''
+This is the simplest possible example showing how to connect to
+an MCP server and use its tools with a CrewAI agent.
 
-from mcp_client_tool import McpClientToolSimple
-import json
+Usage:
+    export MCP_SERVER_URL="http://localhost:8001/mcp"
+    python simple_example.py
+"""
+
+from crewai import Agent, Task, Crew
+from mcp_client_tool import McpToolsFactory
 
 
-def main():
-    # Initialize the simplified tool
-    simple_tool = McpClientToolSimple()
-
-    # Define configuration as JSON strings
-    available_tools = 'search,fetch,analyze'
+# Connect to MCP server and get tools (using context manager)
+with McpToolsFactory() as tools:
+    print(f"Available MCP tools: {[t.name for t in tools]}\n")
     
-    json_config = json.dumps({
-        'mcpServers': {
-            'example-server': {
-                'command': 'python',
-                'args': ['path/to/server.py']
-            }
-        }
-    })
-
-    tool_args = json.dumps({
-        'query': 'artificial intelligence',
-        'limit': 10
-    })
-
-    # Execute the tool directly
-    result = simple_tool._run(
-        available_tools=available_tools,
-        json_config=json_config,
-        tool_name='search',
-        tool_args=tool_args
+    # Create a simple agent with the tools
+    agent = Agent(
+        role='AI Assistant',
+        goal='Help with tasks using MCP tools',
+        backstory='A helpful AI assistant with access to MCP tools.',
+        tools=tools,
+        verbose=True
     )
-
-    print('\n' + '='*50)
-    print('RESULT:')
-    print('='*50)
-    print(result)
-
-
-if __name__ == '__main__':
-    main()
-
-
+    
+    # Create a simple task
+    task = Task(
+        description='Use the available tools to help answer questions about AI.',
+        agent=agent,
+        expected_output='Helpful information about AI'
+    )
+    
+    # Run the crew
+    crew = Crew(agents=[agent], tasks=[task], verbose=True)
+    result = crew.kickoff()
+    
+    print(f"\nResult: {result}")

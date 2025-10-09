@@ -1,198 +1,182 @@
-from crewai.tools import BaseTool
-from typing import List, Dict, Any, Optional
-import json
-import asyncio
-from pydantic import Field, PrivateAttr
+"""
+MCP Tools Factory for CrewAI
+
+This module provides a factory class that connects to MCP (Model Context Protocol) servers
+via HTTP/SSE transport and returns tools that can be used directly by CrewAI agents.
+"""
+
+import os
+from typing import List, Optional, Dict, Any
+from crewai_tools import MCPServerAdapter
 
 
-class McpClientTool(BaseTool):
-    name: str = 'MCP Client Tool'
-    description: str = (
-        'Executes tools via MCP (Model Context Protocol) servers. '
-        'Provide the tool_name you want to execute and optional arguments as JSON. '
-        'Example: tool_name="search", tool_args=\'{"query": "AI trends"}\''
-    )
-
-    # Configuration stored as private attributes (not shown as inputs)
-    _available_tools: List[str] = PrivateAttr(default_factory=list)
-    _json_config: Dict[str, Any] = PrivateAttr(default_factory=dict)
-
-    def __init__(self, available_tools: List[str] = None, json_config: Dict[str, Any] = None, **kwargs):
-        super().__init__(**kwargs)
-        self._available_tools = available_tools or []
-        self._json_config = json_config or {}
-
-    def _run(
-        self,
-        tool_name: str,
-        tool_args: str = '{}'
-    ) -> str:
-        '''
-        Execute an MCP tool synchronously.
-        
-        Args:
-            tool_name: Name of the tool to execute from the available_tools list
-            tool_args: JSON string of arguments to pass to the tool (default: '{}')
-        
-        Returns:
-            String result of the tool execution
-        '''
-        try:
-            # Parse tool_args from JSON string
-            args_dict = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+class McpToolsFactory:
+    """
+    Factory class for connecting to MCP servers and retrieving tools.
+    
+    This class wraps CrewAI's MCPServerAdapter to provide a simple interface
+    for connecting to remote MCP servers via HTTP/SSE and retrieving tools.
+    
+    Environment Variables:
+        MCP_SERVER_URL: The URL of the MCP server (required if not passed to __init__)
+        MCP_TRANSPORT: The transport type (default: "streamable-http")
+        MCP_API_KEY: Optional API key for authentication
+    
+    Supported Transports:
+        - streamable-http: HTTP-based transport with streaming support (default)
+        - sse: Server-Sent Events transport
+        - stdio: Standard input/output transport (for local servers)
+    
+    Example:
+        # Using context manager (recommended)
+        with McpToolsFactory() as tools:
+            agent = Agent(tools=tools, ...)
             
-            # Run the async method in a new event loop
-            return asyncio.run(self._async_run(tool_name, args_dict))
-        except json.JSONDecodeError as e:
-            return f'Error parsing tool_args JSON: {str(e)}'
-        except Exception as e:
-            return f'Error executing MCP tool: {str(e)}'
-
-    async def _async_run(
+        # Manual connection management
+        factory = McpToolsFactory(url="http://localhost:8001/mcp")
+        factory.start()
+        tools = factory.get_tools()
+        agent = Agent(tools=tools, ...)
+        factory.stop()
+    """
+    
+    def __init__(
         self,
-        tool_name: str,
-        tool_args: Optional[Dict[str, Any]] = None
-    ) -> str:
-        '''
-        Execute an MCP tool asynchronously.
+        url: Optional[str] = None,
+        transport: str = "streamable-http",
+        headers: Optional[Dict[str, str]] = None
+    ):
+        """
+        Initialize the MCP tools factory.
         
         Args:
-            tool_name: Name of the tool to execute from the available_tools list
-            tool_args: Optional dictionary of arguments to pass to the tool
+            url: URL of the MCP server. If not provided, reads from MCP_SERVER_URL env var.
+            transport: Transport type. Options: "streamable-http", "sse", "stdio". 
+                      Defaults to "streamable-http" or MCP_TRANSPORT env var.
+            headers: Optional HTTP headers for authentication. If not provided and 
+                    MCP_API_KEY env var is set, adds Authorization header.
+        
+        Raises:
+            ValueError: If URL is not provided and MCP_SERVER_URL env var is not set.
+        """
+        # Get URL from parameter or environment variable
+        self.url = url or os.environ.get('MCP_SERVER_URL')
+        if not self.url:
+            raise ValueError(
+                "MCP server URL must be provided either as 'url' parameter or "
+                "via MCP_SERVER_URL environment variable"
+            )
+        
+        # Get transport from parameter or environment variable
+        self.transport = os.environ.get('MCP_TRANSPORT', transport)
+        
+        # Setup headers with optional API key
+        self.headers = headers or {}
+        if not self.headers and os.environ.get('MCP_API_KEY'):
+            self.headers['Authorization'] = f"Bearer {os.environ.get('MCP_API_KEY')}"
+        
+        # Initialize server parameters
+        self.server_params = {
+            "url": self.url,
+            "transport": self.transport
+        }
+        
+        # Add headers if provided
+        if self.headers:
+            self.server_params["headers"] = self.headers
+        
+        # Initialize adapter as None (will be set on start)
+        self._adapter: Optional[MCPServerAdapter] = None
+        self._tools: Optional[List[Any]] = None
+    
+    def start(self) -> None:
+        """
+        Start the connection to the MCP server.
+        
+        This method initializes the MCPServerAdapter and retrieves the available tools.
+        Must be called before accessing tools if not using context manager.
+        
+        Raises:
+            Exception: If connection to MCP server fails.
+        """
+        if self._adapter is not None:
+            raise RuntimeError("Factory is already started. Call stop() before starting again.")
+        
+        try:
+            self._adapter = MCPServerAdapter(self.server_params)
+            self._adapter.start()
+            self._tools = self._adapter.tools
+        except Exception as e:
+            self._adapter = None
+            self._tools = None
+            raise Exception(
+                f"Failed to connect to MCP server at {self.url} with transport {self.transport}. "
+                f"Error: {str(e)}"
+            ) from e
+    
+    def stop(self) -> None:
+        """
+        Stop the connection to the MCP server.
+        
+        This method closes the connection and frees up resources.
+        Should be called when done using the tools if not using context manager.
+        """
+        if self._adapter and self._adapter.is_connected:
+            self._adapter.stop()
+        self._adapter = None
+        self._tools = None
+    
+    def get_tools(self) -> List[Any]:
+        """
+        Get the list of tools from the MCP server.
         
         Returns:
-            String result of the tool execution
-        '''
-        try:
-            # Validate tool availability
-            if self._available_tools and tool_name not in self._available_tools:
-                return (
-                    f'Tool "{tool_name}" is not in the available tools list. '
-                    f'Available tools: {", ".join(self._available_tools)}'
-                )
-
-            # Initialize MCP client based on configuration
-            if not self._json_config:
-                return 'Error: MCP configuration is empty'
-
-            # Get server configuration
-            mcp_servers = self._json_config.get('mcpServers', {})
-            if not mcp_servers:
-                return 'Error: No MCP servers configured in json_config'
-
-            # Import MCP client components
-            try:
-                from mcp import ClientSession, StdioServerParameters
-                from mcp.client.stdio import stdio_client
-            except ImportError:
-                return (
-                    'Error: MCP package not installed. '
-                    'Please install it with: pip install mcp'
-                )
-
-            # Execute tool on the first configured server
-            # (You can extend this to support multiple servers)
-            server_name = list(mcp_servers.keys())[0]
-            server_config = mcp_servers[server_name]
-
-            # Extract command and args from config
-            command = server_config.get('command', '')
-            args = server_config.get('args', [])
-            env = server_config.get('env', None)
-
-            if not command:
-                return f'Error: No command specified for server "{server_name}"'
-
-            # Create server parameters
-            server_params = StdioServerParameters(
-                command=command,
-                args=args,
-                env=env
-            )
-
-            # Connect to MCP server and execute tool
-            async with stdio_client(server_params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    # Initialize the session
-                    await session.initialize()
-
-                    # List available tools from server
-                    tools_list = await session.list_tools()
-                    
-                    # Find the requested tool
-                    tool_found = None
-                    for tool in tools_list.tools:
-                        if tool.name == tool_name:
-                            tool_found = tool
-                            break
-                    
-                    if not tool_found:
-                        return (
-                            f'Tool "{tool_name}" not found on server. '
-                            f'Available tools: {[t.name for t in tools_list.tools]}'
-                        )
-
-                    # Execute the tool
-                    result = await session.call_tool(
-                        tool_name,
-                        arguments=tool_args or {}
-                    )
-
-                    # Format and return the result
-                    if hasattr(result, 'content'):
-                        return json.dumps(result.content, indent=2)
-                    else:
-                        return str(result)
-
-        except Exception as e:
-            return f'Error during MCP tool execution: {str(e)}'
-
-
-class McpClientToolSimple(BaseTool):
-    '''
-    A simplified version of the MCP Client Tool that takes configuration as string arguments.
-    This is useful for simpler use cases where you want to pass config inline.
-    '''
-    name: str = 'MCP Client Tool Simple'
-    description: str = (
-        'A simplified MCP client tool. Accepts available_tools as a comma-separated '
-        'string and json_config as a JSON string.'
-    )
-
-    def _run(
-        self,
-        available_tools: str,
-        json_config: str,
-        tool_name: str,
-        tool_args: Optional[str] = None
-    ) -> str:
-        '''
-        Execute an MCP tool with string-based configuration.
+            List of tool objects that can be passed to CrewAI agents.
         
-        Args:
-            available_tools: Comma-separated list of available tool names
-            json_config: JSON string containing MCP configuration
-            tool_name: Name of the tool to execute
-            tool_args: Optional JSON string of arguments to pass to the tool
+        Raises:
+            RuntimeError: If called before start() or after stop().
+        """
+        if self._tools is None:
+            raise RuntimeError(
+                "Tools not available. Call start() first or use context manager."
+            )
+        return self._tools
+    
+    @property
+    def tools(self) -> List[Any]:
+        """
+        Convenience property to access tools.
         
         Returns:
-            String result of the tool execution
-        '''
-        try:
-            # Parse inputs
-            tools_list = [t.strip() for t in available_tools.split(',')]
-            config_dict = json.loads(json_config)
-            args_dict = json.loads(tool_args) if tool_args else None
-
-            # Create full MCP client tool and execute
-            mcp_tool = McpClientTool(
-                available_tools=tools_list,
-                json_config=config_dict
-            )
-
-            return mcp_tool._run(tool_name, json.dumps(args_dict) if args_dict else '{}')
-
-        except json.JSONDecodeError as e:
-            return f'Error parsing JSON: {str(e)}'
-        except Exception as e:
-            return f'Error: {str(e)}'
+            List of tool objects that can be passed to CrewAI agents.
+        """
+        return self.get_tools()
+    
+    @property
+    def is_connected(self) -> bool:
+        """
+        Check if the factory is connected to the MCP server.
+        
+        Returns:
+            True if connected, False otherwise.
+        """
+        return self._adapter is not None and self._adapter.is_connected
+    
+    def __enter__(self):
+        """Context manager entry - starts the connection."""
+        self.start()
+        return self.get_tools()
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        """Context manager exit - stops the connection."""
+        self.stop()
+        return False
+    
+    def __repr__(self) -> str:
+        """String representation of the factory."""
+        status = "connected" if self.is_connected else "disconnected"
+        tool_count = len(self._tools) if self._tools else 0
+        return (
+            f"McpToolsFactory(url='{self.url}', transport='{self.transport}', "
+            f"status='{status}', tools={tool_count})"
+        )

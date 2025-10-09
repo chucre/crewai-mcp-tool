@@ -1,216 +1,221 @@
-# MCP Client Tool Examples
+# MCP Tools Factory Examples
 
-This directory contains examples demonstrating how to use the MCP Client Tool with CrewAI.
+This directory contains examples demonstrating how to use the MCP Tools Factory with CrewAI.
 
-## Examples
+## Prerequisites
 
-### 1. Basic Example (`basic_example.py`)
-
-A simple example showing how to set up a CrewAI agent with the MCP Client Tool.
-
-**Features:**
-- Single agent setup
-- Basic MCP configuration
-- Simple task execution
-
-**Run it:**
-```bash
-python examples/basic_example.py
-```
-
-### 2. Simple Example (`simple_example.py`)
-
-Demonstrates the simplified version of the tool (`McpClientToolSimple`) that accepts string-based configuration.
-
-**Features:**
-- Direct tool execution
-- String-based configuration
-- No agent setup required
-
-**Run it:**
-```bash
-python examples/simple_example.py
-```
-
-### 3. Advanced Example (`advanced_example.py`)
-
-A more complex example with multiple agents working together using different MCP tools.
-
-**Features:**
-- Multiple agents (researcher and writer)
-- Multiple MCP servers
-- Sequential task execution
-- Agent collaboration
-
-**Run it:**
-```bash
-python examples/advanced_example.py
-```
-
-## MCP Configuration
-
-The `mcp_config_example.json` file shows example configurations for various MCP servers:
-
-- **Brave Search**: Web search using Brave Search API
-- **Filesystem**: File system operations
-- **GitHub**: GitHub API integration
-- **Custom Python Server**: Example of a custom MCP server
-
-## Before Running Examples
+Before running these examples, you need:
 
 1. **Install dependencies:**
    ```bash
-   cd /path/to/mcp_client_tool
-   pip install -r requirements.txt
+   pip install -r ../requirements.txt
    ```
 
-2. **Set up your MCP servers:**
-   - Install Node.js if using NPX-based servers
-   - Set up API keys as environment variables
-   - Configure allowed directories for filesystem access
+2. **Set up environment variables:**
+   ```bash
+   export MCP_SERVER_URL="http://your-mcp-server.com/mcp"
+   # Optional:
+   export MCP_TRANSPORT="streamable-http"  # Default transport
+   export MCP_API_KEY="your-api-key"       # If authentication is required
+   ```
 
-3. **Update configurations:**
-   - Replace placeholder API keys with your actual keys
-   - Update file paths to match your environment
-   - Modify server commands as needed
+3. **Have an MCP server running:**
+   - You can use any MCP-compliant server
+   - See the MCP documentation for setting up servers: https://modelcontextprotocol.io/
+
+## Examples
+
+### 1. simple_example.py
+
+The most minimal example showing the basic usage pattern.
+
+```bash
+python simple_example.py
+```
+
+**What it demonstrates:**
+- Context manager usage (recommended)
+- Connecting to an MCP server
+- Using tools with a single agent
+
+### 2. basic_example.py
+
+A straightforward example with proper error handling and explanations.
+
+```bash
+python basic_example.py
+```
+
+**What it demonstrates:**
+- Environment variable configuration
+- Connection error handling
+- Creating agents with MCP tools
+- Running simple tasks
+
+### 3. advanced_example.py
+
+A comprehensive example with multiple agents and complex workflows.
+
+```bash
+python advanced_example.py
+```
+
+**What it demonstrates:**
+- Manual connection management
+- Multiple agents working together
+- Sequential task execution with dependencies
+- Proper cleanup with try/finally blocks
+- Different agents using the same tools for different purposes
+
+## Configuration
+
+### Environment Variables
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `MCP_SERVER_URL` | Yes | - | URL of your MCP server endpoint |
+| `MCP_TRANSPORT` | No | `streamable-http` | Transport type (`streamable-http`, `sse`, or `stdio`) |
+| `MCP_API_KEY` | No | - | API key for authentication (adds Authorization header) |
+
+### Using .env Files
+
+You can create a `.env` file in your project root:
+
+```bash
+# .env
+MCP_SERVER_URL=http://localhost:8001/mcp
+MCP_TRANSPORT=streamable-http
+MCP_API_KEY=your-secret-key
+```
+
+Then load it in your code:
+
+```python
+from dotenv import load_dotenv
+load_dotenv()
+
+from mcp_client_tool import McpToolsFactory
+
+# Environment variables are automatically read
+with McpToolsFactory() as tools:
+    # Use tools...
+```
+
+## Supported Transports
+
+### 1. Streamable HTTP (Default)
+```bash
+export MCP_TRANSPORT="streamable-http"
+export MCP_SERVER_URL="http://localhost:8001/mcp"
+```
+
+Best for remote MCP servers with HTTP endpoints that support streaming.
+
+### 2. Server-Sent Events (SSE)
+```bash
+export MCP_TRANSPORT="sse"
+export MCP_SERVER_URL="http://localhost:8001/sse"
+```
+
+For servers that use SSE for server-to-client communication.
+
+### 3. Standard I/O (stdio)
+```bash
+export MCP_TRANSPORT="stdio"
+```
+
+For local MCP servers running as separate processes. Note: stdio transport may require different configuration in CrewAI's MCPServerAdapter.
 
 ## Common MCP Servers
 
-Here are some popular MCP servers you can use:
+Here are some popular MCP servers you can connect to:
 
-### Official MCP Servers (via NPX)
-
+### Brave Search
 ```bash
-# Brave Search
+# Run the Brave Search MCP server
 npx -y @modelcontextprotocol/server-brave-search
+```
 
-# Filesystem
-npx -y @modelcontextprotocol/server-filesystem /path/to/dir
+Set environment:
+```bash
+export MCP_SERVER_URL="http://localhost:8001/mcp"
+export BRAVE_API_KEY="your-brave-api-key"
+```
 
-# GitHub
+### Filesystem
+```bash
+# Run the Filesystem MCP server
+npx -y @modelcontextprotocol/server-filesystem /path/to/allowed/directory
+```
+
+### GitHub
+```bash
+# Run the GitHub MCP server
 npx -y @modelcontextprotocol/server-github
-
-# Google Maps
-npx -y @modelcontextprotocol/server-google-maps
-
-# Puppeteer (Browser automation)
-npx -y @modelcontextprotocol/server-puppeteer
 ```
 
-### Custom Python MCP Server
-
-You can also create your own MCP server in Python. Here's a minimal example:
-
-```python
-# custom_mcp_server.py
-from mcp.server import Server, Tool
-from mcp.server.stdio import stdio_server
-
-app = Server('custom-server')
-
-@app.list_tools()
-async def list_tools():
-    return [
-        Tool(
-            name='hello',
-            description='Says hello',
-            inputSchema={
-                'type': 'object',
-                'properties': {
-                    'name': {'type': 'string'}
-                }
-            }
-        )
-    ]
-
-@app.call_tool()
-async def call_tool(name: str, arguments: dict):
-    if name == 'hello':
-        return f'Hello, {arguments.get("name", "World")}!'
-
-if __name__ == '__main__':
-    stdio_server(app)
-```
-
-Then use it in your configuration:
-
-```json
-{
-  "mcpServers": {
-    "custom": {
-      "command": "python",
-      "args": ["custom_mcp_server.py"]
-    }
-  }
-}
+Set environment:
+```bash
+export GITHUB_TOKEN="your-github-token"
 ```
 
 ## Troubleshooting
 
-### Issue: MCP package not found
+### Connection Errors
 
-**Solution:**
-```bash
-pip install mcp
-```
+If you get connection errors:
 
-### Issue: NPX command not found
+1. **Verify the server is running:**
+   ```bash
+   curl http://localhost:8001/mcp
+   ```
 
-**Solution:**
-Install Node.js from [nodejs.org](https://nodejs.org)
+2. **Check the URL:**
+   - Ensure `MCP_SERVER_URL` includes the correct protocol (http/https)
+   - Verify the port number is correct
+   - Check if there's a path component (e.g., `/mcp` or `/sse`)
 
-### Issue: Server connection timeout
+3. **Check transport compatibility:**
+   - Ensure your server supports the transport you're using
+   - Try different transports if one doesn't work
 
-**Solutions:**
-- Check if the server command is correct
-- Verify API keys are set
-- Check server logs for errors
-- Ensure required dependencies are installed
+### Authentication Errors
 
-### Issue: Tool not found
+If you need authentication:
 
-**Solutions:**
-- Verify the tool name matches exactly
-- Check if the server is providing the tool
-- List available tools by calling `session.list_tools()`
+1. Set `MCP_API_KEY` environment variable
+2. Or pass custom headers:
+   ```python
+   factory = McpToolsFactory(
+       url="http://your-server.com/mcp",
+       headers={"Authorization": "Bearer your-token"}
+   )
+   ```
 
-## Environment Variables
+### Tool Not Found Errors
 
-Set these environment variables before running examples:
+If tools aren't available:
 
-```bash
-# For Brave Search
-export BRAVE_API_KEY='your-brave-api-key'
+1. Check what tools the server provides:
+   ```python
+   with McpToolsFactory() as tools:
+       print([tool.name for tool in tools])
+   ```
 
-# For GitHub
-export GITHUB_TOKEN='your-github-token'
+2. Verify the server is configured correctly
+3. Check server logs for any errors
 
-# For OpenAI (used by CrewAI)
-export OPENAI_API_KEY='your-openai-api-key'
-```
+## Additional Resources
 
-Or create a `.env` file:
+- [CrewAI Documentation](https://docs.crewai.com/)
+- [MCP Documentation](https://modelcontextprotocol.io/)
+- [CrewAI MCP Integration Guide](https://docs.crewai.com/en/mcp/streamable-http)
 
-```bash
-BRAVE_API_KEY=your-brave-api-key
-GITHUB_TOKEN=your-github-token
-OPENAI_API_KEY=your-openai-api-key
-```
+## Need Help?
 
-## Next Steps
+If you run into issues:
 
-1. Start with `basic_example.py` to understand the fundamentals
-2. Try `simple_example.py` for direct tool usage
-3. Explore `advanced_example.py` for multi-agent scenarios
-4. Create your own custom MCP server
-5. Integrate with your existing CrewAI projects
-
-## Resources
-
-- [CrewAI Documentation](https://docs.crewai.com)
-- [MCP Documentation](https://modelcontextprotocol.io)
-- [MCP Servers List](https://github.com/modelcontextprotocol/servers)
-
-Happy coding! 🚀
-
-
+1. Check the troubleshooting section above
+2. Review the MCP server documentation
+3. Check CrewAI's MCP integration docs
+4. Open an issue in the repository

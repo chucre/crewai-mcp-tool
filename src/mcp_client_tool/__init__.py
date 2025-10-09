@@ -1,10 +1,11 @@
-'''
-MCP Client Tool for CrewAI
+"""
+MCP Tools Factory for CrewAI
 
-A CrewAI tool that acts as an MCP (Model Context Protocol) client.
-'''
+A factory class that connects to MCP (Model Context Protocol) servers
+and provides tools for CrewAI agents via HTTP/SSE transport.
+"""
 
-from .tool import McpClientTool, McpClientToolSimple
+from .tool import McpToolsFactory
 
-__all__ = ['McpClientTool', 'McpClientToolSimple']
-__version__ = '0.1.0'
+__all__ = ['McpToolsFactory']
+__version__ = '0.2.0'

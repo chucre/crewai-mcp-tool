@@ -1,238 +1,210 @@
-# MCP Client Tool - Quick Start Guide
+# Quick Start Guide
 
-Get started with the MCP Client Tool in 5 minutes!
+Get up and running with MCP Tools Factory in under 5 minutes!
 
-## Step 1: Install the Tool
+## Step 1: Install
 
 ```bash
-# Navigate to the project directory
-cd /Users/fernandocommons/code/crewcode/mcp_client_tool
-
-# Run the deployment script
-chmod +x deploy_dev.sh
-./deploy_dev.sh
+pip install crewai[tools]>=0.201.1 crewai-tools[mcp]>=0.12.0
 ```
 
-Or manually:
+Or if you have this repository:
 
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Install the tool in editable mode
+cd /path/to/crewai-mcp-tool
 pip install -e .
 ```
 
-## Step 2: Set Up Environment Variables
+## Step 2: Start an MCP Server
+
+You need an MCP server running. Here are some quick options:
+
+### Option A: Brave Search (requires API key)
 
 ```bash
-# Copy the example env file
-cp .env.example .env
-
-# Edit .env and add your API keys
-# At minimum, you need OPENAI_API_KEY for CrewAI
-```
-
-## Step 3: Choose Your MCP Server
-
-### Option A: Use NPX-based MCP Servers (Easiest)
-
-Install Node.js if you haven't already: https://nodejs.org
-
-**Popular MCP Servers:**
-
-```bash
-# Brave Search
+export BRAVE_API_KEY="your-brave-api-key"
 npx -y @modelcontextprotocol/server-brave-search
-
-# Filesystem
-npx -y @modelcontextprotocol/server-filesystem /path/to/dir
-
-# GitHub
-npx -y @modelcontextprotocol/server-github
 ```
 
-### Option B: Create Your Own Python MCP Server
+### Option B: Filesystem
 
-See `examples/README.md` for a simple Python MCP server example.
+```bash
+npx -y @modelcontextprotocol/server-filesystem /tmp
+```
 
-## Step 4: Create Your First CrewAI Agent with MCP
+### Option C: Your Own Server
+
+If you have your own MCP server, start it and note its URL.
+
+## Step 3: Set Environment Variables
+
+```bash
+export MCP_SERVER_URL="http://localhost:8001/mcp"
+export MCP_TRANSPORT="streamable-http"  # Optional, this is default
+```
+
+## Step 4: Run Your First Agent
 
 Create a file `my_first_mcp_agent.py`:
 
 ```python
 from crewai import Agent, Task, Crew
-from mcp_client_tool import McpClientTool
+from mcp_client_tool import McpToolsFactory
 
-# Configure MCP
-mcp_config = {
-    'mcpServers': {
-        'filesystem': {
-            'command': 'npx',
-            'args': ['-y', '@modelcontextprotocol/server-filesystem', '/tmp']
-        }
-    }
-}
-
-# Create the tool
-mcp_tool = McpClientTool(
-    available_tools=['read_file', 'write_file', 'list_directory'],
-    json_config=mcp_config
-)
-
-# Create an agent
-agent = Agent(
-    role='File Manager',
-    goal='Manage files and directories',
-    backstory='An assistant that helps with file operations',
-    tools=[mcp_tool],
-    verbose=True
-)
-
-# Create a task
-task = Task(
-    description='List all files in /tmp directory',
-    agent=agent,
-    expected_output='A list of files in the /tmp directory'
-)
-
-# Run the crew
-crew = Crew(agents=[agent], tasks=[task], verbose=True)
-result = crew.kickoff()
-
-print(result)
+# Connect to MCP server and get tools
+with McpToolsFactory() as tools:
+    print(f"Connected! Available tools: {[tool.name for tool in tools]}\n")
+    
+    # Create an agent with MCP tools
+    agent = Agent(
+        role='Research Assistant',
+        goal='Help with research using MCP tools',
+        backstory='A helpful AI with access to powerful tools.',
+        tools=tools,
+        verbose=True
+    )
+    
+    # Create a task
+    task = Task(
+        description='Search for information about artificial intelligence',
+        agent=agent,
+        expected_output='Research findings about AI'
+    )
+    
+    # Run it!
+    crew = Crew(agents=[agent], tasks=[task])
+    result = crew.kickoff()
+    
+    print(f"\n{'='*50}")
+    print(f"Result: {result}")
+    print(f"{'='*50}")
 ```
 
-## Step 5: Run Your Agent
+Run it:
 
 ```bash
 python my_first_mcp_agent.py
 ```
 
-## What's Next?
+## Step 5: Explore Examples
 
-1. **Explore Examples:**
-   - `examples/basic_example.py` - Simple single-agent setup
-   - `examples/advanced_example.py` - Multi-agent collaboration
-   - `examples/simple_example.py` - Direct tool usage
+Check out more examples in the `examples/` directory:
 
-2. **Try Different MCP Servers:**
-   - Brave Search for web searching
-   - GitHub for repository operations
-   - Google Maps for location services
-   - Create your own custom server
-
-3. **Read the Full Documentation:**
-   - See `README.md` for comprehensive documentation
-   - Check `examples/README.md` for more examples
-
-## Common Issues
-
-### Issue: "Module not found"
 ```bash
-# Make sure you installed the package
-pip install -e .
+# Simple example
+python examples/simple_example.py
+
+# With error handling
+python examples/basic_example.py
+
+# Multiple agents working together
+python examples/advanced_example.py
 ```
 
-### Issue: "NPX command not found"
+## Common Patterns
+
+### Pattern 1: Environment Variables
+
+Create a `.env` file:
+
 ```bash
-# Install Node.js from https://nodejs.org
-# Then try the npx commands again
+MCP_SERVER_URL=http://localhost:8001/mcp
+MCP_TRANSPORT=streamable-http
+MCP_API_KEY=your-secret-key
 ```
 
-### Issue: "MCP package not installed"
-```bash
-pip install mcp
+Load it in your code:
+
+```python
+from dotenv import load_dotenv
+load_dotenv()
+
+from mcp_client_tool import McpToolsFactory
+
+with McpToolsFactory() as tools:
+    # Environment variables automatically loaded
+    pass
 ```
 
-### Issue: "OpenAI API key not found"
-```bash
-# Add to .env file:
-echo "OPENAI_API_KEY=your-key-here" >> .env
+### Pattern 2: Context Manager (Recommended)
+
+```python
+with McpToolsFactory() as tools:
+    # Connection automatically managed
+    agent = Agent(tools=tools, ...)
+    # Connection automatically closed when done
 ```
 
-## Architecture Overview
+### Pattern 3: Manual Connection
 
-```
-┌─────────────────┐
-│  CrewAI Agent   │
-└────────┬────────┘
-         │
-         │ uses
-         ▼
-┌─────────────────┐
-│ MCP Client Tool │
-└────────┬────────┘
-         │
-         │ connects to
-         ▼
-┌─────────────────┐
-│   MCP Server    │ (Brave Search, GitHub, etc.)
-└────────┬────────┘
-         │
-         │ provides
-         ▼
-┌─────────────────┐
-│  External APIs  │ (Search, Files, etc.)
-└─────────────────┘
+```python
+factory = McpToolsFactory()
+try:
+    factory.start()
+    tools = factory.get_tools()
+    agent = Agent(tools=tools, ...)
+finally:
+    factory.stop()
 ```
 
-## Key Concepts
+### Pattern 4: Custom Headers
 
-### 1. MCP Configuration (mcp.json style)
-
-```json
-{
-  "mcpServers": {
-    "server-name": {
-      "command": "command-to-run",
-      "args": ["arg1", "arg2"],
-      "env": {
-        "ENV_VAR": "value"
-      }
+```python
+factory = McpToolsFactory(
+    url="https://api.example.com/mcp",
+    headers={
+        "Authorization": "Bearer your-token",
+        "X-Custom-Header": "value"
     }
-  }
-}
-```
-
-### 2. Available Tools List
-
-List of tool names that the MCP server provides:
-
-```python
-available_tools = ['search', 'fetch', 'analyze']
-```
-
-### 3. Tool Execution
-
-The agent automatically calls the MCP tool when needed, or you can call it directly:
-
-```python
-result = mcp_tool._run(
-    tool_name='search',
-    tool_args={'query': 'AI trends'}
 )
 ```
 
-## Tips & Best Practices
+## Troubleshooting
 
-1. **Start Simple:** Begin with one MCP server and one agent
-2. **Test Servers:** Verify MCP servers work standalone before integrating
-3. **Use Environment Variables:** Keep API keys in `.env` file
-4. **Check Logs:** Use `verbose=True` for debugging
-5. **Read Examples:** The examples/ directory has complete working code
+### "MCP_SERVER_URL environment variable is not set"
 
-## Support & Resources
+Set the environment variable:
+```bash
+export MCP_SERVER_URL="http://localhost:8001/mcp"
+```
 
-- 📖 [Full README](README.md)
-- 💡 [Examples Directory](examples/)
-- 🔗 [CrewAI Docs](https://docs.crewai.com)
-- 🔗 [MCP Documentation](https://modelcontextprotocol.io)
+### "Failed to connect to MCP server"
 
-## Ready to Build?
+1. Check if the server is running
+2. Verify the URL is correct
+3. Test with curl:
+   ```bash
+   curl http://localhost:8001/mcp
+   ```
 
-You're all set! Start building amazing AI agents with MCP capabilities. 🚀
+### "No module named 'crewai_tools'"
 
-For more advanced use cases, check out the `examples/` directory and the full README.md.
+Install the MCP support:
+```bash
+pip install 'crewai-tools[mcp]>=0.12.0'
+```
 
+### Server doesn't have the tools I expected
 
+Check what tools are available:
+```python
+with McpToolsFactory() as tools:
+    for tool in tools:
+        print(f"- {tool.name}: {tool.description}")
+```
+
+## Next Steps
+
+- Read the full [README.md](README.md) for detailed documentation
+- Check out [examples/README.md](examples/README.md) for more examples
+- Learn about MCP at [modelcontextprotocol.io](https://modelcontextprotocol.io)
+- Read CrewAI's MCP docs at [docs.crewai.com](https://docs.crewai.com/en/mcp/streamable-http)
+
+## Need Help?
+
+- Check the [Troubleshooting](#troubleshooting) section above
+- Read the [examples/README.md](examples/README.md)
+- Open an issue on GitHub
+- Check CrewAI documentation
+
+Happy building! 🚀
