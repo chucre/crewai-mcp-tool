@@ -36,11 +36,12 @@ class McpTool(BaseTool):
     
     Configuration:
         The tool can be configured via:
-        1. Constructor parameters (url, transport, headers)
-        2. Environment variables (MCP_SERVER_URL, MCP_TRANSPORT, MCP_API_KEY)
+        1. Tool configuration fields (server_url, transport) - shown in UI
+        2. Constructor parameters 
+        3. Environment variables (MCP_SERVER_URL, MCP_TRANSPORT, MCP_API_KEY)
     
-    Environment Variables:
-        MCP_SERVER_URL: The URL of the MCP server (required if not passed to __init__)
+    Environment Variables (fallback if fields not set):
+        MCP_SERVER_URL: The URL of the MCP server
         MCP_TRANSPORT: The transport type (default: "streamable-http")
         MCP_API_KEY: Optional API key for authentication
     
@@ -56,7 +57,7 @@ class McpTool(BaseTool):
         
         # Or with explicit configuration
         tool = McpTool(
-            url="http://localhost:8001/mcp",
+            server_url="http://localhost:8001/mcp",
             transport="streamable-http"
         )
         
@@ -72,7 +73,28 @@ class McpTool(BaseTool):
         "Use this to interact with remote services, APIs, and data sources through the MCP protocol."
     )
     
-    # Use args_schema for better UI rendering
+    # Configuration fields (appear in CrewAI UI during tool setup)
+    server_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "URL of the MCP server to connect to. "
+            "Example: http://localhost:8001/mcp or https://api.example.com/mcp. "
+            "If not provided, reads from MCP_SERVER_URL environment variable."
+        ),
+        examples=["http://localhost:8001/mcp", "https://api.example.com/mcp"]
+    )
+    
+    transport: str = Field(
+        default="streamable-http",
+        description=(
+            "Transport protocol to use for communication with the MCP server. "
+            "Options: 'streamable-http' (default, for HTTP streaming), "
+            "'sse' (Server-Sent Events), or 'stdio' (for local processes)."
+        ),
+        examples=["streamable-http", "sse", "stdio"]
+    )
+    
+    # Execution inputs (appear when tool is used by agent)
     args_schema: type[BaseModel] = McpToolInput
     
     # Private attributes (not visible in tool signature)
@@ -84,7 +106,7 @@ class McpTool(BaseTool):
     
     def __init__(
         self,
-        url: Optional[str] = None,
+        server_url: Optional[str] = None,
         transport: str = "streamable-http",
         headers: Optional[Dict[str, str]] = None,
         **kwargs
@@ -93,7 +115,7 @@ class McpTool(BaseTool):
         Initialize the MCP tool.
         
         Args:
-            url: URL of the MCP server. Example: "http://localhost:8001/mcp"
+            server_url: URL of the MCP server. Example: "http://localhost:8001/mcp"
                 If not provided, reads from MCP_SERVER_URL environment variable.
             transport: Transport type. Options: "streamable-http" (default), "sse", or "stdio"
             headers: Optional HTTP headers for authentication. Example: {"Authorization": "Bearer token"}
@@ -101,26 +123,26 @@ class McpTool(BaseTool):
             **kwargs: Additional arguments for BaseTool
         
         Raises:
-            ValueError: If URL is not provided and MCP_SERVER_URL env var is not set
+            ValueError: If server_url is not provided and MCP_SERVER_URL env var is not set
         
         Environment Variables:
             MCP_SERVER_URL: Server URL (e.g., "http://localhost:8001/mcp")
             MCP_TRANSPORT: Transport type (default: "streamable-http")
             MCP_API_KEY: API key for authentication (adds "Authorization: Bearer <key>" header)
         """
-        super().__init__(**kwargs)
+        super().__init__(server_url=server_url, transport=transport, **kwargs)
         
-        # Get URL from parameter or environment variable
-        self._server_url = url or os.environ.get('MCP_SERVER_URL', '')
+        # Get URL from parameter, class field, or environment variable
+        self._server_url = server_url or self.server_url or os.environ.get('MCP_SERVER_URL', '')
         if not self._server_url:
             raise ValueError(
-                "MCP server URL must be provided either as 'url' parameter or "
-                "via MCP_SERVER_URL environment variable. "
+                "MCP server URL must be provided either as 'server_url' parameter, "
+                "class field, or via MCP_SERVER_URL environment variable. "
                 "Example: export MCP_SERVER_URL='http://localhost:8001/mcp'"
             )
         
-        # Get transport from parameter or environment variable
-        self._server_transport = os.environ.get('MCP_TRANSPORT', transport)
+        # Get transport from parameter, class field, or environment variable
+        self._server_transport = os.environ.get('MCP_TRANSPORT', transport or self.transport)
         
         # Setup headers with optional API key
         self._headers = headers or {}
