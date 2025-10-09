@@ -12,4 +12,4 @@ via HTTP/SSE transport.
 from .tool import McpTool, McpToolsFactory, McpClientTool
 
 __all__ = ['McpTool', 'McpToolsFactory', 'McpClientTool']
-__version__ = '0.3.2'
+__version__ = '0.3.4'

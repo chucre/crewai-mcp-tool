@@ -6,7 +6,7 @@ via HTTP/SSE transport and executes tools dynamically.
 """
 
 import os
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, ClassVar
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
 from crewai_tools import MCPServerAdapter
@@ -15,11 +15,31 @@ from crewai_tools import MCPServerAdapter
 class McpToolInput(BaseModel):
     """Input schema for MCP Tool execution."""
     
+    server_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "URL of the MCP server to connect to. "
+            "Example: http://localhost:8001/mcp or https://api.example.com/mcp. "
+            "If not provided, uses the configured server_url or MCP_SERVER_URL environment variable."
+        ),
+        examples=["http://localhost:8001/mcp", "https://api.example.com/mcp"]
+    )
+    
+    transport: Optional[str] = Field(
+        default=None,
+        description=(
+            "Transport protocol: 'streamable-http' (default), 'sse', or 'stdio'. "
+            "If not provided, uses the configured transport."
+        ),
+        examples=["streamable-http", "sse", "stdio"]
+    )
+    
     tool_name: str = Field(
         ...,
         description="Name of the tool to execute on the MCP server (e.g., 'search', 'fetch', 'analyze')",
         examples=["search", "fetch_url", "analyze_data"]
     )
+    
     tool_arguments: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Arguments to pass to the tool as a dictionary. Format: {'param1': 'value1', 'param2': 'value2'}",
@@ -34,15 +54,19 @@ class McpTool(BaseTool):
     This tool acts as a bridge between CrewAI agents and MCP (Model Context Protocol) 
     servers, allowing agents to execute any tool available on the configured MCP server.
     
-    Configuration:
-        The tool can be configured via:
-        1. Tool configuration fields (server_url, transport) - shown in UI
-        2. Constructor parameters 
+    Connection Management:
+        - Connections are cached per (server_url, transport) combination
+        - Reused across multiple tool executions for efficiency
+        - Automatically established on first use with given URL
+    
+    Configuration Priority (highest to lowest):
+        1. Runtime parameters (server_url, transport in tool execution)
+        2. Tool configuration fields (set via UI or constructor)
         3. Environment variables (MCP_SERVER_URL, MCP_TRANSPORT, MCP_API_KEY)
     
-    Environment Variables (fallback if fields not set):
-        MCP_SERVER_URL: The URL of the MCP server
-        MCP_TRANSPORT: The transport type (default: "streamable-http")
+    Environment Variables:
+        MCP_SERVER_URL: Default server URL if not provided at runtime
+        MCP_TRANSPORT: Default transport type (default: "streamable-http")
         MCP_API_KEY: Optional API key for authentication
     
     Supported Transports:
@@ -51,35 +75,36 @@ class McpTool(BaseTool):
         - stdio: Standard input/output transport (for local servers)
     
     Example:
-        # Using environment variables
-        export MCP_SERVER_URL="http://localhost:8001/mcp"
+        # Can be called without any configuration
         tool = McpTool()
         
-        # Or with explicit configuration
-        tool = McpTool(
+        # Runtime configuration per execution
+        result = tool._run(
             server_url="http://localhost:8001/mcp",
-            transport="streamable-http"
+            tool_name="search",
+            tool_arguments={"query": "AI"}
         )
         
-        # Use with agent
-        agent = Agent(tools=[tool], ...)
+        # Or configure once
+        tool = McpTool(server_url="http://localhost:8001/mcp")
+        result = tool._run(tool_name="search", tool_arguments={"query": "AI"})
     """
     
     name: str = "MCP Tool"
     description: str = (
         "Connects to an MCP (Model Context Protocol) server and executes tools dynamically. "
         "This tool provides access to any tools available on the configured MCP server. "
-        "You need to specify the tool name and optionally provide arguments. "
+        "You can specify the server URL at runtime or configure it once. "
         "Use this to interact with remote services, APIs, and data sources through the MCP protocol."
     )
     
-    # Configuration fields (appear in CrewAI UI during tool setup)
+    # Configuration fields (appear in CrewAI UI during tool setup) - now optional
     server_url: Optional[str] = Field(
         default=None,
         description=(
-            "URL of the MCP server to connect to. "
-            "Example: http://localhost:8001/mcp or https://api.example.com/mcp. "
-            "If not provided, reads from MCP_SERVER_URL environment variable."
+            "Default URL of the MCP server to connect to. "
+            "Can be overridden at runtime. "
+            "Example: http://localhost:8001/mcp or https://api.example.com/mcp."
         ),
         examples=["http://localhost:8001/mcp", "https://api.example.com/mcp"]
     )
@@ -87,9 +112,8 @@ class McpTool(BaseTool):
     transport: str = Field(
         default="streamable-http",
         description=(
-            "Transport protocol to use for communication with the MCP server. "
-            "Options: 'streamable-http' (default, for HTTP streaming), "
-            "'sse' (Server-Sent Events), or 'stdio' (for local processes)."
+            "Default transport protocol. Can be overridden at runtime. "
+            "Options: 'streamable-http' (default), 'sse', or 'stdio'."
         ),
         examples=["streamable-http", "sse", "stdio"]
     )
@@ -97,12 +121,13 @@ class McpTool(BaseTool):
     # Execution inputs (appear when tool is used by agent)
     args_schema: type[BaseModel] = McpToolInput
     
+    # Class-level connection cache (shared across all instances)
+    _connection_cache: ClassVar[Dict[tuple, MCPServerAdapter]] = {}
+    
     # Private attributes (not visible in tool signature)
-    _adapter: Optional[MCPServerAdapter] = PrivateAttr(default=None)
-    _server_url: str = PrivateAttr()
-    _server_transport: str = PrivateAttr()
+    _default_server_url: Optional[str] = PrivateAttr(default=None)
+    _default_transport: str = PrivateAttr(default="streamable-http")
     _headers: Dict[str, str] = PrivateAttr(default_factory=dict)
-    _is_connected: bool = PrivateAttr(default=False)
     
     def __init__(
         self,
@@ -115,109 +140,149 @@ class McpTool(BaseTool):
         Initialize the MCP tool.
         
         Args:
-            server_url: URL of the MCP server. Example: "http://localhost:8001/mcp"
-                If not provided, reads from MCP_SERVER_URL environment variable.
-            transport: Transport type. Options: "streamable-http" (default), "sse", or "stdio"
-            headers: Optional HTTP headers for authentication. Example: {"Authorization": "Bearer token"}
-                If not provided and MCP_API_KEY env var is set, adds Authorization header automatically.
+            server_url: Default URL of the MCP server. Can be overridden at runtime.
+                Example: "http://localhost:8001/mcp"
+            transport: Default transport type. Can be overridden at runtime.
+                Options: "streamable-http" (default), "sse", or "stdio"
+            headers: Optional HTTP headers for authentication.
+                Example: {"Authorization": "Bearer token"}
             **kwargs: Additional arguments for BaseTool
         
-        Raises:
-            ValueError: If server_url is not provided and MCP_SERVER_URL env var is not set
+        Note: All parameters are optional. Server URL can be provided at runtime.
         
-        Environment Variables:
-            MCP_SERVER_URL: Server URL (e.g., "http://localhost:8001/mcp")
-            MCP_TRANSPORT: Transport type (default: "streamable-http")
-            MCP_API_KEY: API key for authentication (adds "Authorization: Bearer <key>" header)
+        Environment Variables (used as fallback):
+            MCP_SERVER_URL: Default server URL
+            MCP_TRANSPORT: Default transport type
+            MCP_API_KEY: API key (adds "Authorization: Bearer <key>" header)
         """
         super().__init__(server_url=server_url, transport=transport, **kwargs)
         
-        # Get URL from parameter, class field, or environment variable
-        self._server_url = server_url or self.server_url or os.environ.get('MCP_SERVER_URL', '')
-        if not self._server_url:
-            raise ValueError(
-                "MCP server URL must be provided either as 'server_url' parameter, "
-                "class field, or via MCP_SERVER_URL environment variable. "
-                "Example: export MCP_SERVER_URL='http://localhost:8001/mcp'"
-            )
+        # Get defaults from parameter, class field, or environment variable
+        # No validation - everything is optional now
+        self._default_server_url = (
+            server_url or 
+            self.server_url or 
+            os.environ.get('MCP_SERVER_URL')
+        )
         
-        # Get transport from parameter, class field, or environment variable
-        self._server_transport = os.environ.get('MCP_TRANSPORT', transport or self.transport)
+        self._default_transport = (
+            transport or 
+            self.transport or 
+            os.environ.get('MCP_TRANSPORT', 'streamable-http')
+        )
         
         # Setup headers with optional API key
         self._headers = headers or {}
         if not self._headers and os.environ.get('MCP_API_KEY'):
             self._headers['Authorization'] = f"Bearer {os.environ.get('MCP_API_KEY')}"
-        
-        # Don't auto-connect in __init__ - will connect on first use
-        self._adapter = None
-        self._is_connected = False
     
-    def _ensure_connection(self) -> None:
-        """Ensure connection to MCP server is established."""
-        if self._is_connected and self._adapter:
-            return
+    def _get_connection(self, server_url: str, transport: str) -> MCPServerAdapter:
+        """
+        Get or create a cached connection for the given server URL and transport.
         
+        Args:
+            server_url: URL of the MCP server
+            transport: Transport protocol
+        
+        Returns:
+            MCPServerAdapter instance (cached or newly created)
+        
+        Raises:
+            Exception: If connection fails
+        """
+        # Create cache key
+        cache_key = (server_url, transport)
+        
+        # Return cached connection if exists and is connected
+        if cache_key in self._connection_cache:
+            adapter = self._connection_cache[cache_key]
+            if adapter.is_connected:
+                return adapter
+            # If not connected, remove from cache and create new
+            del self._connection_cache[cache_key]
+        
+        # Create new connection
         try:
             server_params = {
-                "url": self._server_url,
-                "transport": self._server_transport
+                "url": server_url,
+                "transport": transport
             }
             
             if self._headers:
                 server_params["headers"] = self._headers
             
-            self._adapter = MCPServerAdapter(server_params)
-            self._adapter.start()
-            self._is_connected = True
+            adapter = MCPServerAdapter(server_params)
+            adapter.start()
+            
+            # Cache the connection
+            self._connection_cache[cache_key] = adapter
+            
+            return adapter
+            
         except Exception as e:
             raise Exception(
-                f"Failed to connect to MCP server at {self._server_url} "
-                f"with transport {self._server_transport}. "
+                f"Failed to connect to MCP server at {server_url} "
+                f"with transport {transport}. "
                 f"Please verify the server is running and accessible. "
                 f"Error: {str(e)}"
             ) from e
     
-    def _get_available_tools(self) -> list:
-        """Get list of available tools from the MCP server."""
-        self._ensure_connection()
-        if self._adapter:
-            return self._adapter.tools
-        return []
-    
     def _run(
         self,
         tool_name: str,
+        server_url: Optional[str] = None,
+        transport: Optional[str] = None,
         tool_arguments: Optional[Dict[str, Any]] = None
     ) -> str:
         """
         Execute an MCP tool.
         
-        This method connects to the MCP server (if not already connected),
+        This method connects to the MCP server (using cached connection if available),
         finds the requested tool, and executes it with the provided arguments.
         
         Args:
             tool_name: Name of the tool to execute from the MCP server.
-                      Examples: "search", "fetch_url", "analyze_data"
+                Examples: "search", "fetch_url", "analyze_data"
+            server_url: URL of the MCP server. If not provided, uses default.
+                Example: "http://localhost:8001/mcp"
+            transport: Transport protocol. If not provided, uses default.
+                Options: "streamable-http", "sse", "stdio"
             tool_arguments: Optional dictionary of arguments to pass to the tool.
-                           Format: {"param1": "value1", "param2": "value2"}
-                           Example: {"query": "AI trends", "limit": 10}
+                Format: {"param1": "value1", "param2": "value2"}
+                Example: {"query": "AI trends", "limit": 10}
         
         Returns:
             String result of the tool execution, or error message if execution fails.
         
+        Raises:
+            ValueError: If no server URL is available
+        
         Example:
             result = tool._run(
+                server_url="http://localhost:8001/mcp",
                 tool_name="search",
                 tool_arguments={"query": "artificial intelligence"}
             )
         """
         try:
-            # Ensure we're connected
-            self._ensure_connection()
+            # Resolve server URL (runtime > default > error)
+            resolved_url = server_url or self._default_server_url
+            if not resolved_url:
+                return (
+                    "Error: MCP server URL not provided. "
+                    "Please provide server_url in the tool call, configure it in tool settings, "
+                    "or set MCP_SERVER_URL environment variable. "
+                    "Example: server_url='http://localhost:8001/mcp'"
+                )
             
-            # Get available tools
-            available_tools = self._get_available_tools()
+            # Resolve transport (runtime > default)
+            resolved_transport = transport or self._default_transport
+            
+            # Get or create connection (cached per URL+transport)
+            adapter = self._get_connection(resolved_url, resolved_transport)
+            
+            # Get available tools from server
+            available_tools = adapter.tools
             tool_names = [t.name for t in available_tools]
             
             # Find the requested tool
@@ -230,7 +295,7 @@ class McpTool(BaseTool):
             if not target_tool:
                 available_list = ", ".join(tool_names) if tool_names else "No tools available"
                 return (
-                    f'Error: Tool "{tool_name}" not found on MCP server.\n'
+                    f'Error: Tool "{tool_name}" not found on MCP server at {resolved_url}.\n'
                     f'Available tools: {available_list}\n'
                     f'Please check the tool name and try again.'
                 )
@@ -251,16 +316,23 @@ class McpTool(BaseTool):
         except Exception as e:
             return (
                 f'Error executing MCP tool "{tool_name}": {str(e)}\n'
-                f'Server: {self._server_url}'
+                f'Server: {resolved_url if resolved_url else "not specified"}'
             )
     
-    def __del__(self):
-        """Cleanup connection when tool is destroyed."""
-        if self._adapter and self._is_connected:
+    @classmethod
+    def clear_connection_cache(cls):
+        """Clear all cached connections. Useful for cleanup or testing."""
+        for adapter in cls._connection_cache.values():
             try:
-                self._adapter.stop()
+                if adapter.is_connected:
+                    adapter.stop()
             except:
                 pass
+        cls._connection_cache.clear()
+    
+    def __del__(self):
+        """Cleanup is handled by connection cache, no per-instance cleanup needed."""
+        pass
 
 
 class McpToolsFactory:
