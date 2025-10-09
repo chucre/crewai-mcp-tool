@@ -382,3 +382,9 @@ class McpToolsFactory:
             f"McpToolsFactory(url='{self.url}', transport='{self.transport}', "
             f"status='{status}', tools={tool_count})"
         )
+
+
+# Backwards compatibility alias
+# McpClientTool was renamed to McpTool in v0.2.0
+# This alias ensures existing code continues to work
+McpClientTool = McpTool
