@@ -6,7 +6,7 @@ via HTTP/SSE transport and executes tools dynamically.
 """
 
 import os
-from typing import Optional, Dict, Any, ClassVar
+from typing import Optional, Dict, Any
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, PrivateAttr
 from crewai_tools import MCPServerAdapter
@@ -121,9 +121,6 @@ class McpTool(BaseTool):
     # Execution inputs (appear when tool is used by agent)
     args_schema: type[BaseModel] = McpToolInput
     
-    # Class-level connection cache (shared across all instances)
-    _connection_cache: ClassVar[Dict[tuple, MCPServerAdapter]] = {}
-    
     # Private attributes (not visible in tool signature)
     _default_server_url: Optional[str] = PrivateAttr(default=None)
     _default_transport: str = PrivateAttr(default="streamable-http")
@@ -176,54 +173,67 @@ class McpTool(BaseTool):
         if not self._headers and os.environ.get('MCP_API_KEY'):
             self._headers['Authorization'] = f"Bearer {os.environ.get('MCP_API_KEY')}"
     
-    def _get_connection(self, server_url: str, transport: str) -> MCPServerAdapter:
+    def _execute_with_adapter(
+        self, 
+        server_url: str, 
+        transport: str, 
+        tool_name: str, 
+        tool_arguments: Optional[Dict[str, Any]]
+    ) -> str:
         """
-        Get or create a cached connection for the given server URL and transport.
+        Execute a tool using MCPServerAdapter context manager.
         
         Args:
             server_url: URL of the MCP server
             transport: Transport protocol
+            tool_name: Name of the tool to execute
+            tool_arguments: Arguments for the tool
         
         Returns:
-            MCPServerAdapter instance (cached or newly created)
+            String result of tool execution
         
         Raises:
-            Exception: If connection fails
+            Exception: If connection or execution fails
         """
-        # Create cache key
-        cache_key = (server_url, transport)
+        server_params = {
+            "url": server_url,
+            "transport": transport
+        }
         
-        # Return cached connection if exists and is connected
-        if cache_key in self._connection_cache:
-            adapter = self._connection_cache[cache_key]
-            if adapter.is_connected:
-                return adapter
-            # If not connected, remove from cache and create new
-            del self._connection_cache[cache_key]
+        if self._headers:
+            server_params["headers"] = self._headers
         
-        # Create new connection
+        # Use MCPServerAdapter as context manager for proper lifecycle
         try:
-            server_params = {
-                "url": server_url,
-                "transport": transport
-            }
-            
-            if self._headers:
-                server_params["headers"] = self._headers
-            
-            adapter = MCPServerAdapter(server_params)
-            adapter.start()
-            
-            # Cache the connection
-            self._connection_cache[cache_key] = adapter
-            
-            return adapter
-            
+            with MCPServerAdapter(server_params) as tools:
+                # Find the requested tool
+                tool_names = [t.name for t in tools]
+                
+                target_tool = None
+                for tool in tools:
+                    if tool.name == tool_name:
+                        target_tool = tool
+                        break
+                
+                if not target_tool:
+                    available_list = ", ".join(tool_names) if tool_names else "No tools available"
+                    raise ValueError(
+                        f'Tool "{tool_name}" not found on MCP server.\n'
+                        f'Available tools: {available_list}'
+                    )
+                
+                # Execute the tool
+                if tool_arguments:
+                    result = target_tool._run(**tool_arguments)
+                else:
+                    result = target_tool._run()
+                
+                return str(result)
+                
         except Exception as e:
             raise Exception(
-                f"Failed to connect to MCP server at {server_url} "
+                f"Failed to execute tool on MCP server at {server_url} "
                 f"with transport {transport}. "
-                f"Please verify the server is running and accessible. "
                 f"Error: {str(e)}"
             ) from e
     
@@ -278,35 +288,13 @@ class McpTool(BaseTool):
             # Resolve transport (runtime > default)
             resolved_transport = transport or self._default_transport
             
-            # Get or create connection (cached per URL+transport)
-            adapter = self._get_connection(resolved_url, resolved_transport)
-            
-            # Get available tools from server
-            available_tools = adapter.tools
-            tool_names = [t.name for t in available_tools]
-            
-            # Find the requested tool
-            target_tool = None
-            for tool in available_tools:
-                if tool.name == tool_name:
-                    target_tool = tool
-                    break
-            
-            if not target_tool:
-                available_list = ", ".join(tool_names) if tool_names else "No tools available"
-                return (
-                    f'Error: Tool "{tool_name}" not found on MCP server at {resolved_url}.\n'
-                    f'Available tools: {available_list}\n'
-                    f'Please check the tool name and try again.'
-                )
-            
-            # Execute the tool using its _run method
-            if tool_arguments:
-                result = target_tool._run(**tool_arguments)
-            else:
-                result = target_tool._run()
-            
-            return str(result)
+            # Execute using context manager (handles connection lifecycle properly)
+            return self._execute_with_adapter(
+                resolved_url,
+                resolved_transport,
+                tool_name,
+                tool_arguments
+            )
             
         except TypeError as e:
             return (
@@ -316,23 +304,8 @@ class McpTool(BaseTool):
         except Exception as e:
             return (
                 f'Error executing MCP tool "{tool_name}": {str(e)}\n'
-                f'Server: {resolved_url if resolved_url else "not specified"}'
+                f'Server: {resolved_url if "resolved_url" in locals() else "not specified"}'
             )
-    
-    @classmethod
-    def clear_connection_cache(cls):
-        """Clear all cached connections. Useful for cleanup or testing."""
-        for adapter in cls._connection_cache.values():
-            try:
-                if adapter.is_connected:
-                    adapter.stop()
-            except:
-                pass
-        cls._connection_cache.clear()
-    
-    def __del__(self):
-        """Cleanup is handled by connection cache, no per-instance cleanup needed."""
-        pass
 
 
 class McpToolsFactory:
