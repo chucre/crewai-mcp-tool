@@ -6,10 +6,25 @@ via HTTP/SSE transport and executes tools dynamically.
 """
 
 import os
-from typing import Optional, Dict, Any, Type
+from typing import Optional, Dict, Any
 from crewai.tools import BaseTool
-from pydantic import Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 from crewai_tools import MCPServerAdapter
+
+
+class McpToolInput(BaseModel):
+    """Input schema for MCP Tool execution."""
+    
+    tool_name: str = Field(
+        ...,
+        description="Name of the tool to execute on the MCP server (e.g., 'search', 'fetch', 'analyze')",
+        examples=["search", "fetch_url", "analyze_data"]
+    )
+    tool_arguments: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Arguments to pass to the tool as a dictionary. Format: {'param1': 'value1', 'param2': 'value2'}",
+        examples=[{"query": "AI trends"}, {"url": "https://example.com"}]
+    )
 
 
 class McpTool(BaseTool):
@@ -18,6 +33,11 @@ class McpTool(BaseTool):
     
     This tool acts as a bridge between CrewAI agents and MCP (Model Context Protocol) 
     servers, allowing agents to execute any tool available on the configured MCP server.
+    
+    Configuration:
+        The tool can be configured via:
+        1. Constructor parameters (url, transport, headers)
+        2. Environment variables (MCP_SERVER_URL, MCP_TRANSPORT, MCP_API_KEY)
     
     Environment Variables:
         MCP_SERVER_URL: The URL of the MCP server (required if not passed to __init__)
@@ -31,6 +51,7 @@ class McpTool(BaseTool):
     
     Example:
         # Using environment variables
+        export MCP_SERVER_URL="http://localhost:8001/mcp"
         tool = McpTool()
         
         # Or with explicit configuration
@@ -45,21 +66,14 @@ class McpTool(BaseTool):
     
     name: str = "MCP Tool"
     description: str = (
-        "Connects to an MCP (Model Context Protocol) server and executes tools. "
-        "Provide the tool_name you want to execute and optional tool_arguments as a dictionary. "
-        "Available tools depend on the connected MCP server. "
-        "Example: tool_name='search', tool_arguments={'query': 'AI trends'}"
+        "Connects to an MCP (Model Context Protocol) server and executes tools dynamically. "
+        "This tool provides access to any tools available on the configured MCP server. "
+        "You need to specify the tool name and optionally provide arguments. "
+        "Use this to interact with remote services, APIs, and data sources through the MCP protocol."
     )
     
-    # Configuration fields (visible in tool signature)
-    url: Optional[str] = Field(
-        default=None,
-        description="URL of the MCP server. If not provided, reads from MCP_SERVER_URL env var."
-    )
-    transport: str = Field(
-        default="streamable-http",
-        description="Transport type: 'streamable-http', 'sse', or 'stdio'"
-    )
+    # Use args_schema for better UI rendering
+    args_schema: type[BaseModel] = McpToolInput
     
     # Private attributes (not visible in tool signature)
     _adapter: Optional[MCPServerAdapter] = PrivateAttr(default=None)
@@ -79,19 +93,30 @@ class McpTool(BaseTool):
         Initialize the MCP tool.
         
         Args:
-            url: URL of the MCP server. If not provided, reads from MCP_SERVER_URL env var.
-            transport: Transport type. Options: "streamable-http", "sse", "stdio".
-            headers: Optional HTTP headers for authentication.
+            url: URL of the MCP server. Example: "http://localhost:8001/mcp"
+                If not provided, reads from MCP_SERVER_URL environment variable.
+            transport: Transport type. Options: "streamable-http" (default), "sse", or "stdio"
+            headers: Optional HTTP headers for authentication. Example: {"Authorization": "Bearer token"}
+                If not provided and MCP_API_KEY env var is set, adds Authorization header automatically.
             **kwargs: Additional arguments for BaseTool
+        
+        Raises:
+            ValueError: If URL is not provided and MCP_SERVER_URL env var is not set
+        
+        Environment Variables:
+            MCP_SERVER_URL: Server URL (e.g., "http://localhost:8001/mcp")
+            MCP_TRANSPORT: Transport type (default: "streamable-http")
+            MCP_API_KEY: API key for authentication (adds "Authorization: Bearer <key>" header)
         """
-        super().__init__(url=url, transport=transport, **kwargs)
+        super().__init__(**kwargs)
         
         # Get URL from parameter or environment variable
         self._server_url = url or os.environ.get('MCP_SERVER_URL', '')
         if not self._server_url:
             raise ValueError(
                 "MCP server URL must be provided either as 'url' parameter or "
-                "via MCP_SERVER_URL environment variable"
+                "via MCP_SERVER_URL environment variable. "
+                "Example: export MCP_SERVER_URL='http://localhost:8001/mcp'"
             )
         
         # Get transport from parameter or environment variable
@@ -126,7 +151,9 @@ class McpTool(BaseTool):
         except Exception as e:
             raise Exception(
                 f"Failed to connect to MCP server at {self._server_url} "
-                f"with transport {self._server_transport}. Error: {str(e)}"
+                f"with transport {self._server_transport}. "
+                f"Please verify the server is running and accessible. "
+                f"Error: {str(e)}"
             ) from e
     
     def _get_available_tools(self) -> list:
@@ -144,12 +171,24 @@ class McpTool(BaseTool):
         """
         Execute an MCP tool.
         
+        This method connects to the MCP server (if not already connected),
+        finds the requested tool, and executes it with the provided arguments.
+        
         Args:
-            tool_name: Name of the tool to execute from the MCP server
-            tool_arguments: Optional dictionary of arguments to pass to the tool
+            tool_name: Name of the tool to execute from the MCP server.
+                      Examples: "search", "fetch_url", "analyze_data"
+            tool_arguments: Optional dictionary of arguments to pass to the tool.
+                           Format: {"param1": "value1", "param2": "value2"}
+                           Example: {"query": "AI trends", "limit": 10}
         
         Returns:
-            String result of the tool execution
+            String result of the tool execution, or error message if execution fails.
+        
+        Example:
+            result = tool._run(
+                tool_name="search",
+                tool_arguments={"query": "artificial intelligence"}
+            )
         """
         try:
             # Ensure we're connected
@@ -167,9 +206,11 @@ class McpTool(BaseTool):
                     break
             
             if not target_tool:
+                available_list = ", ".join(tool_names) if tool_names else "No tools available"
                 return (
-                    f'Error: Tool "{tool_name}" not found on MCP server. '
-                    f'Available tools: {", ".join(tool_names)}'
+                    f'Error: Tool "{tool_name}" not found on MCP server.\n'
+                    f'Available tools: {available_list}\n'
+                    f'Please check the tool name and try again.'
                 )
             
             # Execute the tool using its _run method
@@ -180,8 +221,16 @@ class McpTool(BaseTool):
             
             return str(result)
             
+        except TypeError as e:
+            return (
+                f'Error: Invalid arguments for tool "{tool_name}". '
+                f'Please check the required parameters. Details: {str(e)}'
+            )
         except Exception as e:
-            return f'Error executing MCP tool "{tool_name}": {str(e)}'
+            return (
+                f'Error executing MCP tool "{tool_name}": {str(e)}\n'
+                f'Server: {self._server_url}'
+            )
     
     def __del__(self):
         """Cleanup connection when tool is destroyed."""
