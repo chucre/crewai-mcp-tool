@@ -2,44 +2,49 @@ from crewai.tools import BaseTool
 from typing import List, Dict, Any, Optional
 import json
 import asyncio
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 
 class McpClientTool(BaseTool):
     name: str = 'MCP Client Tool'
     description: str = (
-        'A tool that acts as an MCP (Model Context Protocol) client. '
-        'It connects to MCP servers and executes tools based on the provided configuration. '
-        'Use this tool to interact with MCP-compliant servers and execute available tools.'
+        'Executes tools via MCP (Model Context Protocol) servers. '
+        'Provide the tool_name you want to execute and optional arguments as JSON. '
+        'Example: tool_name="search", tool_args=\'{"query": "AI trends"}\''
     )
 
-    available_tools: List[str] = Field(
-        default_factory=list,
-        description='List of available tool names that can be executed via MCP'
-    )
-    json_config: Dict[str, Any] = Field(
-        default_factory=dict,
-        description='MCP configuration in JSON format (mcp.json style)'
-    )
+    # Configuration stored as private attributes (not shown as inputs)
+    _available_tools: List[str] = PrivateAttr(default_factory=list)
+    _json_config: Dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    def __init__(self, available_tools: List[str] = None, json_config: Dict[str, Any] = None, **kwargs):
+        super().__init__(**kwargs)
+        self._available_tools = available_tools or []
+        self._json_config = json_config or {}
 
     def _run(
         self,
         tool_name: str,
-        tool_args: Optional[Dict[str, Any]] = None
+        tool_args: str = '{}'
     ) -> str:
         '''
         Execute an MCP tool synchronously.
         
         Args:
             tool_name: Name of the tool to execute from the available_tools list
-            tool_args: Optional dictionary of arguments to pass to the tool
+            tool_args: JSON string of arguments to pass to the tool (default: '{}')
         
         Returns:
             String result of the tool execution
         '''
         try:
+            # Parse tool_args from JSON string
+            args_dict = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+            
             # Run the async method in a new event loop
-            return asyncio.run(self._async_run(tool_name, tool_args))
+            return asyncio.run(self._async_run(tool_name, args_dict))
+        except json.JSONDecodeError as e:
+            return f'Error parsing tool_args JSON: {str(e)}'
         except Exception as e:
             return f'Error executing MCP tool: {str(e)}'
 
@@ -60,18 +65,18 @@ class McpClientTool(BaseTool):
         '''
         try:
             # Validate tool availability
-            if tool_name not in self.available_tools:
+            if self._available_tools and tool_name not in self._available_tools:
                 return (
                     f'Tool "{tool_name}" is not in the available tools list. '
-                    f'Available tools: {", ".join(self.available_tools)}'
+                    f'Available tools: {", ".join(self._available_tools)}'
                 )
 
             # Initialize MCP client based on configuration
-            if not self.json_config:
+            if not self._json_config:
                 return 'Error: MCP configuration is empty'
 
             # Get server configuration
-            mcp_servers = self.json_config.get('mcpServers', {})
+            mcp_servers = self._json_config.get('mcpServers', {})
             if not mcp_servers:
                 return 'Error: No MCP servers configured in json_config'
 
@@ -185,7 +190,7 @@ class McpClientToolSimple(BaseTool):
                 json_config=config_dict
             )
 
-            return mcp_tool._run(tool_name, args_dict)
+            return mcp_tool._run(tool_name, json.dumps(args_dict) if args_dict else '{}')
 
         except json.JSONDecodeError as e:
             return f'Error parsing JSON: {str(e)}'
